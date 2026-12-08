@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Read-only post-trade review for Phoenix perpetuals on Solana: execution markouts, inventory episodes, fees, funding and a regime lens, each tied to its evidence.">
+  <title>APEX | Evidence Replay for Phoenix Perps</title>
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#workspace">Skip to analysis</a>
+  <header class="site-header">
+    <div class="shell header-line">
+      <a class="brand" href="./" aria-label="APEX home">
+        <span class="brand-frame" aria-hidden="true">
+          <img class="brand-logo brand-logo--light" src="./assets/ax-light.png" alt="" width="1254" height="1254">
+          <img class="brand-logo brand-logo--dark" src="./assets/ax-dark.png" alt="" width="1254" height="1254">
+        </span>
+      </a>
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" id="apex-theme-toggle" hidden>Dark mode</button>
+        <a href="#method" class="header-link">Methodology <span aria-hidden="true">↘</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell" id="workspace" tabindex="-1">
+    <div class="hero replay-hero">
+      <div>
+        <h1>Your fills vs. your PnL</h1>
+        <p class="lead">Trace a Phoenix fill to its price, timing and marked PnL. Read-only, no wallet.</p>
+      </div>
+    </div>
+
+    <section class="source" aria-labelledby="source-title">
+      <div class="source-content">
+        <h2 id="source-title">Data source</h2>
+        <div id="source-options" class="pills" aria-label="Choose a data source">
+          <button type="button" data-source="case" aria-pressed="false">Replay</button>
+          <button type="button" data-source="csv" aria-pressed="false">Import fills</button>
+          <button type="button" data-source="simulation" aria-pressed="false">Simulations</button>
+          <button type="button" data-source="risk" aria-pressed="false">Risk lab <span aria-hidden="true">↗</span></button>
+        </div>
+      </div>
+      <form id="case-form" class="source-form" hidden>
+        <label>Local replay JSON <input id="case-file" type="file" accept=".json,application/json"></label>
+        <button type="submit" class="primary">Open case</button>
+        <button type="button" class="secondary" id="case-generated">Open generated case</button>
+        <button type="button" class="secondary" id="case-example-download">Download example JSON</button>
+        <p id="case-load-help">Open a normalized case or a local replay bundle. The file stays in this browser.</p>
+      </form>
+      <form id="csv-form" class="source-form" hidden>
+        <label>Fills CSV <input id="fills-file" type="file" accept=".csv,text/csv" required></label>
+        <label>Prices CSV <input id="prices-file" type="file" accept=".csv,text/csv"></label>
+        <label>Reference resolution <select id="csv-resolution"><option value="sampled">Sampled prices</option><option value="1m">1-minute closes</option></select></label>
+        <label>Max reference age <select id="csv-age"><option value="1000">1 second</option><option value="10000">10 seconds</option><option value="60000">1 minute</option><option value="300000">5 minutes</option></select></label>
+        <details class="comparison-input">
+          <summary>Compare another price CSV</summary>
+          <label>Comparison prices CSV <input id="comparison-prices-file" type="file" accept=".csv,text/csv" aria-describedby="comparison-prices-help"></label>
+          <p id="comparison-prices-help">Use times when prices became available and a resolution supported by both files.</p>
+        </details>
+        <button type="submit" class="primary">Analyze files</button>
+        <button type="submit" class="secondary" value="phoenix">Fetch Phoenix prices</button>
+        <button type="button" id="csv-sample" class="secondary">Load sample files</button>
+        <button type="button" id="regime-demo" class="secondary">Load regime demo</button>
+        <p>Accepts Phoenix Trade History exports and standard fills CSVs. Use declared authority, PDA and subaccount fields for account valuation. Anonymous files still support descriptive markout. The regime lens needs 1-minute closes. Fetching prices shares market symbols and time ranges with Phoenix. <a href="./samples/fills.csv" download>Fills example</a> · <a href="./samples/prices.csv" download>Prices example</a></p>
+      </form>
+      <form id="simulation-form" class="source-form" hidden>
+        <label>Scenario <select id="simulation-case">
+          <option value="timing">Favourable timing</option>
+          <option value="maker">Maker adverse selection</option>
+          <option value="random">Random fill direction</option>
+          <option value="gap">Incomplete price history</option>
+        </select></label>
+        <p>Generated prices and fills with a known scenario.</p>
+        <button type="submit" class="primary">Run simulation</button>
+      </form>
+      <form id="risk-form" class="source-form" hidden>
+        <label>Horizon <select id="risk-horizon"><option value="5">5 minutes</option><option value="15">15 minutes</option></select></label>
+        <label>Absolute log move <select id="risk-threshold"><option value="25">25 bps</option><option value="50" selected>50 bps</option><option value="100">100 bps</option></select></label>
+        <label>Minute price CSV <input type="file" id="risk-file" accept=".csv,text/csv"></label>
+        <button type="submit" class="primary">Evaluate price CSV</button>
+        <button type="button" class="secondary" id="risk-generated">Generated clustered control</button>
+        <button type="button" class="secondary" id="risk-null">Generated constant-volatility control</button>
+        <button type="button" class="secondary" id="risk-case">Use open window prices</button>
+        <p>Research only. CSV columns: <code>available_at_ms,price</code> (one market, minute close availability). No orders or return forecasts. Changing parameters is exploratory, not a fresh independent test.</p>
+      </form>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p id="error" class="error" role="alert" hidden></p>
+    </section>
+
+    <section id="case-results" aria-labelledby="case-title" hidden>
+      <header class="case-header">
+        <div>
+          <p class="eyebrow" id="case-source"></p>
+          <h2 id="case-title">A fill can lose while the book gains</h2>
+        </div>
+        <p class="muted" id="case-account"></p>
+      </header>
+
+      <div class="case-headlines">
+        <article class="case-stat">
+          <h3 id="case-fill-label">Markout after entry fees</h3>
+          <p class="case-number" id="case-fill-value"></p>
+          <p class="muted" id="case-fill-scope"></p>
+          <a href="#case-inspector" id="case-drill-execution">Inspect fill evidence</a>
+        </article>
+        <article class="case-stat case-stat-primary">
+          <h3 id="case-window-label">Net marked change</h3>
+          <p class="case-number" id="case-window-value"></p>
+          <p class="muted" id="case-window-scope"></p>
+          <a href="#case-episodes">Inspect the inventory episodes</a>
+        </article>
+      </div>
+      <p class="case-reading" id="case-reading"></p>
+      <p class="replay-limit muted" id="case-verdict-limit"></p>
+      <p class="case-explore"><button type="button" class="secondary" id="case-explore-sample">Explore a 1,500-fill sample →</button> <span class="muted">Generated fills and prices, markout by horizon.</span></p>
+      <details class="panel case-panel clock-panel" id="case-execution-detail"><summary><strong>Inspect the execution clock and role breakdown</strong></summary><p id="case-clock" class="muted"></p><div class="table-scroll" tabindex="0" role="region" aria-label="Markout by role"><table><thead><tr><th>Role</th><th>Matched / attempted</th><th>Fees known</th><th>Gross bps</th><th>After entry fee bps</th></tr></thead><tbody id="case-role-rows"></tbody></table></div></details>
+
+      <section id="case-trajectory" class="panel case-panel" aria-labelledby="case-trajectory-title" hidden>
+        <div class="panel-header case-panel-heading"><div><h3 id="case-trajectory-title">SOL price and position</h3><p class="muted">Select a fill to align the chart cursor and exact before/after balances. The slider inspects observed snapshots.</p></div></div>
+        <div class="case-plot-grid">
+          <div><h4><span id="case-price-title">Mark</span> <span class="muted" id="case-price-unit"></span></h4><canvas id="case-price-chart" role="img" aria-label="Mark across the window"></canvas></div>
+          <div><h4>Signed position <span class="muted" id="case-position-unit"></span></h4><canvas id="case-position-chart" role="img" aria-label="Signed position across the historical window"></canvas></div>
+        </div>
+        <div class="path-risk"><div><span class="muted">Largest observed gross drawdown</span><strong id="case-drawdown"></strong></div><div><span class="muted">Largest observed net drawdown</span><strong id="case-net-drawdown"></strong></div><div><span class="muted">Peak snapshot exposure (absolute)</span><strong id="case-peak-exposure"></strong></div></div>
+        <h4>Cumulative gross marked change (USDC)</h4><canvas id="case-pnl-chart" role="img" aria-label="Cumulative gross marked change at five-minute snapshots"></canvas><p class="muted">Price triangles mark executed fills (up = buy, down = sell). Large books show a sample of markers and the selected fill. Position, marked change and drawdown use observed snapshots.</p>
+        <label class="case-cursor">Snapshot <input type="range" id="case-cursor" min="0" max="0" value="0" aria-describedby="case-cursor-detail"></label>
+        <output class="case-cursor-detail" id="case-cursor-detail" for="case-cursor"></output>
+      </section>
+
+      <section class="panel case-panel replay-inspector" aria-labelledby="case-inspector-title" id="case-inspector" tabindex="-1">
+        <div class="panel-header case-panel-heading">
+          <div><h3 id="case-inspector-title">Fill evidence</h3><p class="muted" id="case-fill-selection" role="status"></p></div>
+          <div class="replay-fill-controls">
+            <button class="secondary" id="case-prev-fill" type="button">Previous fill</button>
+            <label>Fill number <input type="number" id="case-fill-index" min="1" step="1" inputmode="numeric"></label>
+            <button class="secondary" id="case-next-fill" type="button">Next fill</button>
+          </div>
+        </div>
+        <dl class="case-evidence-list" id="case-fill-evidence"></dl>
+        <p class="muted" id="case-fill-method"></p>
+        <a id="case-fill-transaction" href="#" target="_blank" rel="noopener noreferrer" hidden>Open supplied signature in Solana Explorer ↗</a>
+        <p class="replay-jumps"><a href="#case-execution-detail">Review cohort and clocks</a> · <a href="#case-evidence-title">Review evidence levels</a> · <a href="#case-exports">Export this review</a></p>
+      </section>
+
+      <section class="panel case-panel episode-panel" id="case-episodes" aria-labelledby="episode-title">
+        <div class="panel-header case-panel-heading"><div><h3 id="episode-title">Where the result came from</h3><p class="muted">Captured exposure split at zero inventory.</p></div></div>
+        <div id="episode-visual" class="episode-visual"></div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Exposure episode details"><table><thead><tr><th scope="col">Episode / UTC</th><th scope="col">Gross USDC</th><th scope="col">Fees</th><th scope="col">Funding</th><th scope="col">Net USDC</th></tr></thead><tbody id="episode-rows"></tbody></table></div>
+        <p id="episode-check" class="muted episode-check"></p>
+      </section>
+      <section class="panel case-panel" aria-labelledby="case-ledger-title">
+        <div class="panel-header case-panel-heading">
+          <div><h3 id="case-ledger-title">What moved the window</h3><p class="muted" id="case-ledger-scope"></p></div>
+          <label>Within-window reference <select id="case-reference"><option value="mark">Venue mark</option><option value="trade">Trade close</option></select></label>
+        </div>
+        <div class="case-ledger-grid">
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Historical window ledger in USDC">
+            <table class="case-ledger-table"><thead><tr><th scope="col">Component</th><th scope="col">USDC</th></tr></thead><tbody id="case-ledger-rows"></tbody></table>
+          </div>
+          <div class="case-ledger-note">
+            <h4 id="case-ledger-note-title">Same endpoints, different attribution</h4>
+            <p id="case-ledger-note"></p>
+            <p id="case-reference-delta" class="muted" role="status"></p>
+            <p id="case-ledger-check" class="muted"></p>
+          </div>
+        </div>
+      </section>
+
+
+      <section class="panel case-panel" aria-labelledby="case-evidence-title">
+        <div class="panel-header case-panel-heading"><div><h3 id="case-evidence-title">What does the evidence support?</h3><p class="muted">Each card states how far a figure is checked: reconciled in this browser, matched to a venue counter, supplied but not verified, or not checked.</p><p class="muted" id="case-evidence-scope"></p></div></div>
+        <div id="claim-matrix" class="claim-matrix"></div><dl class="case-evidence-list" id="case-evidence"></dl>
+        <div class="replay-exports" id="case-exports">
+          <button class="secondary" type="button" id="case-export">Export evidence and review</button>
+          <button class="secondary" type="button" id="case-bundle-export">Download local replay bundle</button>
+          <p class="muted" id="case-export-note"></p>
+        </div>
+        <p class="muted" id="case-limits"></p>
+      </section>
+    </section>
+
+    <section id="risk-results" hidden aria-labelledby="risk-title">
+      <header class="case-header"><div><p class="eyebrow">EXPERIMENTAL / PREQUENTIAL EVALUATION</p><h2 id="risk-title">Can recent volatility predict the next large move?</h2></div><button id="risk-export" class="secondary" type="button">Export protocol + results</button></header>
+      <p id="risk-source" class="muted"></p>
+      <div class="case-headlines"><article class="case-stat"><h3>Baseline Brier loss (lower is better)</h3><p class="case-number" id="risk-baseline"></p><p class="muted">Expanding observed event rate</p></article><article class="case-stat case-stat-primary"><h3>Adaptive-ensemble Brier loss</h3><p class="case-number" id="risk-model"></p><p id="risk-verdict" class="muted"></p></article></div>
+      <section class="panel case-panel"><h3>Evidence and coverage</h3><p id="risk-coverage"></p><p id="risk-log" class="muted"></p><p class="muted">At each UTC-aligned issue time, a fixed-share hedge mixes Rolling-60, an EWMA event rate and a multi-scale L1 volatility model (5/15/60/240-minute scales plus a bipower ratio, online Newton updates), using only past completed returns and matured outcomes. Endpoints do not overlap in duration. Missing exact target closes are excluded, not treated as zero moves. The target is an end-point event, not a barrier event. Dependence, selection and close-availability assumptions remain; no confidence claim or financial recommendation follows.</p></section>
+      <section class="panel case-panel"><h3>Model comparison on the same issues</h3><p id="risk-compare-note" class="muted"></p><div class="table-scroll" tabindex="0" role="region" aria-label="Model comparison on a common population of issues"><table><thead><tr><th scope="col">Model</th><th scope="col">Brier</th><th scope="col">Log loss</th><th scope="col">Brier gain vs Rolling-60 (95% block interval)</th></tr></thead><tbody id="risk-compare"></tbody></table></div><p id="risk-coherence" class="muted"></p></section>
+      <section class="panel case-panel"><h3>Calibration</h3><p class="muted">A well-calibrated group has similar average forecast probability and observed frequency. Empty bins are shown, not filled.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Probability calibration"><table><thead><tr><th>Probability bin</th><th>n</th><th>Mean forecast</th><th>Observed frequency</th></tr></thead><tbody id="risk-reliability"></tbody></table></div></section>
+      <section class="panel case-panel"><h3>Performance by issue date (UTC)</h3><p class="muted">Positive gain = baseline loss minus model loss. Days share market shocks; these are not independent significance tests.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Daily score differences"><table><thead><tr><th>Date</th><th>n</th><th>Events</th><th>Brier gain</th><th>Log loss gain</th></tr></thead><tbody id="risk-daily"></tbody></table></div></section>
+    </section>
+    <section id="results" aria-labelledby="results-title" hidden>
+      <div class="result-header">
+        <div>
+          <p class="eyebrow" id="data-label"></p>
+          <h2 id="results-title"></h2>
+          <p id="source-detail" class="muted"></p>
+          <div id="source-links" class="source-links"></div>
+        </div>
+        <div class="filters">
+          <label>Market <select id="market"></select></label>
+          <label>Fill role <select id="role"></select></label>
+          <label id="type-filter" hidden>Trade type <select id="trade-type"></select></label>
+          <label>Review horizon <select id="horizon"></select></label>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <article class="metric featured"><h3>Gross markout</h3><p id="gross-value" class="metric-value">—</p><p id="gross-caption" class="metric-caption"></p></article>
+        <article class="metric"><h3>After fill fee</h3><p id="net-value" class="metric-value">—</p><p id="net-caption" class="metric-caption"></p></article>
+        <article class="metric"><h3>Reference coverage</h3><p id="coverage-value" class="metric-value">—</p><p id="coverage-caption" class="metric-caption"></p></article>
+      </div>
+
+      <div class="analysis-grid">
+        <section class="panel horizon-panel" aria-labelledby="profile-title">
+          <div class="panel-header"><div><h3 id="profile-title">Horizon profile</h3><p class="muted">Mean gross markout in basis points</p></div><label class="check"><input type="checkbox" id="paired"> Same fills at every horizon</label></div>
+          <div class="chart-wrap"><canvas id="chart" aria-hidden="true"></canvas></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Horizon markout table">
+            <table><thead><tr><th scope="col">Horizon</th><th scope="col">Matched</th><th scope="col">Gross</th><th scope="col">After fill fee</th></tr></thead><tbody id="horizon-rows"></tbody></table>
+          </div>
+          <section class="horizon-diagnostics" aria-labelledby="horizon-checks-title">
+            <h4 id="horizon-checks-title">Horizon checks</h4>
+            <div class="horizon-check-grid">
+              <div>
+                <p class="horizon-check-label" id="horizon-change-label">Paired markout change</p>
+                <p class="horizon-check-value" id="horizon-change-value"></p>
+                <p class="muted" id="horizon-change-support"></p>
+                <p class="muted" id="horizon-paired-means"></p>
+                <p class="muted" id="horizon-own-cohort"></p>
+              </div>
+              <div>
+                <p class="horizon-check-label" id="sensitivity-label">Coverage sensitivity</p>
+                <p class="horizon-check-value" id="sensitivity-value"></p>
+                <p class="muted" id="sensitivity-support"></p>
+                <p class="muted" id="sensitivity-tipping"></p>
+              </div>
+            </div>
+            <p class="muted" id="sensitivity-method"></p>
+          </section>
+        </section>
+
+        <section class="panel inspection-panel" aria-labelledby="inspection-title">
+          <div class="panel-header"><div><h3 id="inspection-title">Fill inspector</h3><p class="muted" id="inspection-caption"></p></div></div>
+          <div class="inspection-controls">
+            <label for="fill">Fill</label>
+            <select id="fill" aria-describedby="inspection-caption"></select>
+            <button id="prev-fills" type="button" class="secondary" aria-label="Newer fills" hidden>←</button>
+            <button id="next-fills" type="button" class="secondary" aria-label="Older fills" hidden>→</button>
+          </div>
+          <dl id="fill-details" class="detail-list"></dl>
+          <p id="fill-empty" class="muted" hidden></p>
+          <details id="fill-pre-reference" class="inspector-method" hidden><summary>Pre-fill reference</summary><dl id="fill-pre-details" class="detail-list"></dl></details>
+          <div class="inspection-footer"><a id="transaction" href="./" target="_blank" rel="noopener noreferrer" hidden>View Solana transaction <span aria-hidden="true">↗</span></a><button id="download" type="button" class="secondary">Export fill checks</button></div>
+        </section>
+      </div>
+
+      <section id="reference-comparison" class="panel drivers-panel" aria-labelledby="reference-comparison-title" hidden>
+        <div class="panel-header"><div><h3 id="reference-comparison-title">Compare price references</h3><p class="muted" id="reference-comparison-coverage"></p></div></div>
+        <dl class="driver-list reference-results" id="reference-comparison-results"></dl>
+        <p class="muted" id="reference-comparison-detail"></p>
+      </section>
+
+      <section id="position-review" class="panel drivers-panel" aria-labelledby="position-review-title" hidden>
+        <div class="panel-header">
+          <div><h3 id="position-review-title">Position path</h3><p class="muted" id="position-scope"></p></div>
+          <div class="filters">
+            <label id="position-account-control">Account <select id="position-account"></select></label>
+            <label id="position-reference-control">Valuation reference <select id="position-reference"></select></label>
+          </div>
+        </div>
+        <div class="position-grid">
+          <div>
+            <h4>Reported position snapshots</h4>
+            <dl class="detail-list" id="position-observations"></dl>
+            <p class="muted" id="position-continuity"></p>
+          </div>
+          <div>
+            <h4>Modeled marked change of the captured path</h4>
+            <dl class="detail-list" id="position-valuation"></dl>
+            <p class="muted" id="position-valuation-detail"></p>
+          </div>
+        </div>
+        <p class="muted position-note">The model carries each reported post-fill balance through the next captured event. Matching balances can still omit offsetting trades. The valuation excludes funding and pre-window cost basis.</p>
+      </section>
+
+      <section class="panel drivers-panel" aria-labelledby="drivers-title">
+        <div class="panel-header"><div><h3 id="drivers-title">Where the markout came from</h3><p class="muted" id="drivers-caption"></p></div></div>
+        <dl class="driver-list" id="drivers"></dl>
+        <p class="muted" id="coverage-detail"></p>
+      </section>
+      <section id="role-comparison" class="panel drivers-panel" aria-labelledby="role-comparison-title" hidden>
+        <div class="panel-header"><div><h3 id="role-comparison-title">Maker and taker comparison</h3><p class="muted" id="role-comparison-caption"></p></div></div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Fill role comparison table">
+          <table><thead><tr><th scope="col">Fill role</th><th scope="col">Matched</th><th scope="col">Gross bps</th><th scope="col">Known fees</th><th scope="col">After fee bps</th></tr></thead><tbody id="role-rows"></tbody></table>
+        </div>
+      </section>
+
+      <section id="regime-lens" class="panel drivers-panel" aria-labelledby="regime-title" hidden>
+        <div class="panel-header">
+          <div><p class="eyebrow">EXECUTION × RISK REGIME</p><h3 id="regime-title">When do your fills get worse?</h3><p class="muted" id="regime-scope"></p></div>
+          <div class="filters">
+            <label>Risk model <select id="regime-model"></select></label>
+            <button class="secondary" type="button" id="regime-export">Export table CSV</button>
+            <button class="secondary" type="button" id="regime-evidence-export">Export fill evidence</button>
+          </div>
+        </div>
+        <p id="regime-unavailable" class="muted" hidden></p>
+        <div id="regime-body">
+          <div class="regime-cards" id="regime-contrast"></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Markout by regime and fill role">
+            <table class="regime-table"><thead><tr><th scope="col">Role</th><th scope="col">Regime</th><th scope="col">Fills</th><th scope="col">Notional</th><th scope="col">Mean bps</th><th scope="col">Median bps</th><th scope="col">Mean |bps|</th><th scope="col">After fee bps</th></tr></thead><tbody id="regime-rows"></tbody></table>
+          </div>
+          <p class="muted" id="regime-coverage"></p>
+          <details class="inspector-method"><summary>Does the answer depend on the risk model?</summary>
+            <p class="muted">Turbulent minus calm, notional-weighted mean markout, under every risk model. A conclusion that changes with the model is a conclusion about the model.</p>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Regime contrast under each risk model"><table><thead><tr><th scope="col">Risk model</th><th scope="col">Joined fills</th><th scope="col">All fills</th><th scope="col">Maker</th><th scope="col">Taker</th></tr></thead><tbody id="regime-sensitivity"></tbody></table></div>
+          </details>
+          <p class="muted" id="regime-caveat"></p>
+        </div>
+      </section>
+    </section>
+
+    <details id="method" class="method">
+      <summary>How to read a markout</summary>
+      <div class="method-grid">
+        <div><h3>Price move</h3><p>Gross markout is the signed change from fill price to the last observed reference at or before the target time. A positive result is favourable to the selected side. A basis point is 0.01%.</p></div>
+        <div><h3>Costs</h3><p>After-fee markout deducts the observed fee on fills where that value is available. A negative fee is a rebate. Other fills’ fees, funding and position PnL are outside this measurement.</p></div>
+        <div><h3>Coverage and aggregation</h3><p>Results are weighted by execution notional within one market. A missing, stale or pre-fill horizon reference excludes that pair. Coverage counts surviving pairs at each horizon.</p></div>
+        <div><h3>Regime lens</h3><p>Each fill is placed in a band by the risk model's probability, emitted at a minute strictly before the fill, that the next 5 minutes move at least 50 bps. Markouts come from the same engine as everything else. Intervals resample UTC hours. A band difference describes the supplied fills; it does not show that volatility caused it or that avoiding those fills would have paid.</p></div>
+        <div><h3>Cost check</h3><p>Matching cash flows does not fix how realized PnL is split across fills. The average-cost check applies Phoenix's entry-price rule to every fill under one stated tolerance (1 micro-USDC). It certifies supplied fields only, not their source or completeness.</p></div>
+        <div><h3>Interpretation</h3><p>Historical markouts describe a selected dataset. They vary with the reference, market regime and fill mix. Fills can share overlapping price paths, so the number of fills alone says little about statistical confidence.</p></div>
+      </div>
+    </details>
+    <noscript><p class="error">Enable JavaScript to run the analysis locally.</p></noscript>
+  </main>
+  <footer class="shell site-footer"><span>APEX</span><a href="#workspace">Back to results ↑</a></footer>
+  <script type="application/json" id="embedded-case"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

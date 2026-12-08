@@ -1,0 +1,17 @@
+{
+  "name": "apex",
+  "version": "1.2.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/test_markout.mjs && node test/test_sources.mjs && node test/test_history.mjs && node test/test_horizon_review.mjs && node test/test_inventory.mjs && node test/test_reference_review.mjs && node test/test_financial_window.mjs && node test/test_evidence_replay.mjs && node test/test_predictive_review.mjs && node test/test_cost_oracle.mjs && node test/test_regime_markout.mjs && node test/test_risk_compare.mjs && node test/test_regime_example.mjs && node test/test_multiscale.mjs && node test/test_release_consistency.mjs",
+    "test:oracle": "python -I test/run_oracles.py",
+    "test:all": "npm test && npm run test:oracle",
+    "build:offline": "node scripts/build-offline.mjs"
+  },
+  "description": "Read-only post-trade review for Phoenix perpetuals on Solana. Static site, no runtime dependencies.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  }
+}
